@@ -54,7 +54,9 @@ your cursor is, and the window stays right where it was.
 
 **Fast to find things**
 - Search across everything, plus filters for Text, Images, Files, Links and Pinned
-- Pin items to keep them forever (pinned items survive "Clear history")
+- Pin items to keep them forever (pinned items survive "Clear history" and the history limit)
+- Choose how many items to keep right from the bottom bar (**Limit ▾**); when the limit is reached, the oldest
+  unpinned items are removed first
 - Rich text and HTML formatting are kept when pasting (or turned off, per your preference)
 
 **Respects your privacy**
@@ -103,6 +105,7 @@ to show or hide it from anywhere. To start it automatically, open **Settings →
 | More actions | Right-click | <kbd>Menu</kbd> key |
 | Search | Click the search box | Just start typing · <kbd>Ctrl</kbd>+<kbd>F</kbd> |
 | Next / previous filter | Click a chip | <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> |
+| Change the history limit | **Limit ▾** in the bottom bar | |
 | Settings | Gear button | <kbd>Ctrl</kbd>+<kbd>,</kbd> |
 | Give focus back / clear | | <kbd>Esc</kbd> |
 
@@ -117,7 +120,7 @@ All settings apply instantly and are stored in `%APPDATA%\SmartClipboard\setting
 | Appearance | Theme (system / dark / light), accent color, opacity, compact list, always on top |
 | Shortcut | Any combination of Win / Ctrl / Alt / Shift plus a key |
 | Pasting | Click to paste or click to select, separator for multi-paste, paste order (selection order or list order), keep formatting, hide after pasting, move pasted items to top |
-| History | Number of items to keep, remember history after restart, capture images, capture files, hover previews, pinned items on top |
+| History | Number of items to keep (oldest unpinned removed first), remember history after restart, capture images, capture files, hover previews, pinned items on top |
 | Privacy | Skip private content, ignored apps, pause capture |
 | System | Start with Windows |
 
