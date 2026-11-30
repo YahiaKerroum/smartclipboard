@@ -48,7 +48,7 @@ namespace SmartClipboard
         ClipItem pendingHover;
         Rectangle pendingHoverRect;
         SettingsForm settingsForm;
-        bool keyboardMode, exiting, startHidden, pasteSendPending, openSettingsOnStart;
+        bool keyboardMode, exiting, startHidden, openSettingsOnStart;
         int pasteWaitStart;
         const int HotkeyId = 1;
 
@@ -800,13 +800,21 @@ namespace SmartClipboard
         {
             preview.HidePreview();
             hoverTimer.Stop();
+            bool refocus = keyboardMode;
             if (keyboardMode) LeaveKeyboardMode(true);
             if (settings.HideAfterPaste) Hide();
+            pasteTimer.Stop();
             pasteQueue.Clear();
             foreach (var d in steps) pasteQueue.Enqueue(d);
-            pasteSendPending = false;
             pasteWaitStart = Environment.TickCount;
-            pasteTimer.Interval = 40;
+
+            // Fast path: the target app already has focus and no modifier keys are held, so paste right now.
+            if (!refocus && !Native.ModifiersDown())
+            {
+                PasteNext();
+                if (pasteQueue.Count == 0) return;
+            }
+            pasteTimer.Interval = refocus ? 30 : 15; // refocus: give Windows a moment to switch the foreground app
             pasteTimer.Start();
         }
 
@@ -814,17 +822,17 @@ namespace SmartClipboard
         {
             // Wait (briefly) until the user lets go of Shift/Ctrl/Alt so they don't mix into our Ctrl+V.
             if (Native.ModifiersDown() && unchecked(Environment.TickCount - pasteWaitStart) < 1500) return;
-            if (pasteSendPending)
-            {
-                Native.SendCtrlV();
-                pasteSendPending = false;
-                pasteTimer.Interval = 320; // give the target app time to read the clipboard
-                return;
-            }
-            if (pasteQueue.Count == 0) { pasteTimer.Stop(); return; }
-            if (!SetClipboard(pasteQueue.Dequeue())) { pasteTimer.Stop(); pasteQueue.Clear(); return; }
-            pasteSendPending = true;
-            pasteTimer.Interval = 60;
+            PasteNext();
+            if (pasteQueue.Count == 0) pasteTimer.Stop();
+            else pasteTimer.Interval = 150; // let the target read the clipboard before the next item replaces it
+        }
+
+        /// <summary>Puts the next payload on the clipboard and sends Ctrl+V. SetDataObject(copy: true) flushes synchronously.</summary>
+        void PasteNext()
+        {
+            if (pasteQueue.Count == 0) return;
+            if (!SetClipboard(pasteQueue.Dequeue())) { pasteQueue.Clear(); return; }
+            Native.SendCtrlV();
         }
 
         static bool SetClipboard(DataObject d)
