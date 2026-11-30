@@ -198,6 +198,18 @@ namespace SmartClipboard
                     return;
                 case Native.WM_NCLBUTTONDBLCLK:
                     return; // no maximize on double-click
+                case Native.WM_NCACTIVATE:
+                    // lParam = -1 updates the active state without repainting the old system
+                    // title bar/frame over our custom header (the white bar on focus change).
+                    m.LParam = (IntPtr)(-1);
+                    base.WndProc(ref m);
+                    Invalidate();
+                    return;
+                case Native.WM_NCPAINT:
+                case Native.WM_NCUAHDRAWCAPTION:
+                case Native.WM_NCUAHDRAWFRAME:
+                    m.Result = IntPtr.Zero; // DWM draws the border and shadow; nothing else to paint
+                    return;
                 case Native.WM_MOUSEACTIVATE:
                     if (!keyboardMode)
                     {

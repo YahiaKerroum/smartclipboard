@@ -13,6 +13,10 @@ namespace SmartClipboard
         public const int WM_NCHITTEST = 0x0084;
         public const int WM_NCCALCSIZE = 0x0083;
         public const int WM_NCLBUTTONDBLCLK = 0x00A3;
+        public const int WM_NCACTIVATE = 0x0086;
+        public const int WM_NCPAINT = 0x0085;
+        public const int WM_NCUAHDRAWCAPTION = 0x00AE;   // undocumented: uxtheme caption painting
+        public const int WM_NCUAHDRAWFRAME = 0x00AF;     // undocumented: uxtheme frame painting
         public const int EM_SETCUEBANNER = 0x1501;
 
         public const int MA_ACTIVATE = 1, MA_NOACTIVATE = 3;
