@@ -172,8 +172,11 @@ namespace SmartClipboard
     {
         public int SelectedCount, TotalCount;
         public bool Paused;
+        public int Limit;
         public string Hotkey = "";
         public event Action PasteClicked, PlainClicked, ClearClicked, ResumeClicked;
+        /// <summary>Raised with the screen point to drop the history-limit menu at.</summary>
+        public event Action<Point> LimitClicked;
 
         class Btn { public Rectangle R; public string Text; public bool Primary; public Action Click; }
         readonly List<Btn> buttons = new List<Btn>();
@@ -191,7 +194,13 @@ namespace SmartClipboard
                 defs.Add(new Btn { Text = "Plain text", Click = () => Fire(PlainClicked) });
                 defs.Add(new Btn { Text = SelectedCount > 1 ? "Paste " + SelectedCount : "Paste", Primary = true, Click = () => Fire(PasteClicked) });
             }
-            else if (Paused) defs.Add(new Btn { Text = "Resume", Primary = true, Click = () => Fire(ResumeClicked) });
+            else
+            {
+                Btn limit = new Btn { Text = "Limit " + Limit + " ▾" };
+                limit.Click = () => { if (LimitClicked != null) LimitClicked(PointToScreen(new Point(limit.R.Left, limit.R.Top))); };
+                defs.Add(limit);
+                if (Paused) defs.Add(new Btn { Text = "Resume", Primary = true, Click = () => Fire(ResumeClicked) });
+            }
 
             int h = S(30), x = Width - S(10), y = (Height - h) / 2;
             for (int i = defs.Count - 1; i >= 0; i--)
@@ -243,7 +252,7 @@ namespace SmartClipboard
                 Size sz = TextRenderer.MeasureText(g, s, Fonts.UiSemi, Size.Empty, TextFormatFlags.NoPadding);
                 TextRenderer.DrawText(g, s, Fonts.UiSemi, tr, t.Text, Gfx.Line);
                 var hr = new Rectangle(tr.X + sz.Width + S(10), 0, tr.Width - sz.Width - S(10), Height);
-                TextRenderer.DrawText(g, "Ctrl+click to select several  ·  " + Hotkey + " to open", Fonts.UiSmall, hr, t.SubText, Gfx.Line);
+                TextRenderer.DrawText(g, "Ctrl+click to select several  ·  " + Hotkey, Fonts.UiSmall, hr, t.SubText, Gfx.Line);
             }
 
             for (int i = 0; i < buttons.Count; i++)

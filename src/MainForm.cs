@@ -102,6 +102,7 @@ namespace SmartClipboard
             bottom.PlainClicked += () => PasteItems(new List<ClipItem>(list.Selection), true);
             bottom.ClearClicked += list.ClearSelection;
             bottom.ResumeClicked += TogglePause;
+            bottom.LimitClicked += ShowLimitMenu;
             Controls.AddRange(new Control[] { search, filters, list, bottom });
 
             // Tray icon
@@ -578,6 +579,7 @@ namespace SmartClipboard
         {
             bottom.SelectedCount = list.Selection.Count;
             bottom.TotalCount = items.Count;
+            bottom.Limit = settings.MaxItems;
             bottom.Invalidate();
         }
 
@@ -587,6 +589,45 @@ namespace SmartClipboard
             saveTimer.Start();
         }
 
+        static readonly int[] LimitChoices = { 10, 25, 50, 100, 200, 500, 1000, 2000 };
+
+        /// <summary>Quick menu for how many (unpinned) items to keep; the oldest unpinned ones are dropped first.</summary>
+        void ShowLimitMenu(Point screen)
+        {
+            preview.HidePreview();
+            var m = new ContextMenuStrip { Font = Fonts.Ui };
+            var title = new ToolStripMenuItem("Keep the newest… (pinned items always stay)") { Enabled = false };
+            m.Items.Add(title);
+            m.Items.Add(new ToolStripSeparator());
+            var choices = LimitChoices.ToList();
+            if (!choices.Contains(settings.MaxItems)) { choices.Add(settings.MaxItems); choices.Sort(); }
+            foreach (int n in choices)
+            {
+                int limit = n;
+                var mi = AddMenu(m.Items, limit + " items", null, () => SetLimit(limit));
+                mi.Checked = limit == settings.MaxItems;
+            }
+            m.Items.Add(new ToolStripSeparator());
+            AddMenu(m.Items, "Custom…", null, OpenSettings);
+            m.Closed += (s, e) => BeginInvoke((MethodInvoker)(() => m.Dispose()));
+            m.Show(new Point(screen.X, screen.Y - m.PreferredSize.Height - S(4)));
+        }
+
+        void SetLimit(int limit)
+        {
+            int unpinned = items.Count(x => !x.Pinned);
+            if (unpinned > limit &&
+                MessageBox.Show(this, "This removes the " + (unpinned - limit) + " oldest unpinned item" + (unpinned - limit == 1 ? "" : "s") +
+                    ". Pinned items are kept.", "Smart Clipboard", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                return;
+            settings.MaxItems = limit;
+            settings.Save();
+            TrimHistory();
+            RefreshView();
+            ScheduleSave();
+        }
+
+        /// <summary>Drops the oldest unpinned items until at most MaxItems unpinned items remain.</summary>
         void TrimHistory()
         {
             int unpinned = items.Count(x => !x.Pinned);

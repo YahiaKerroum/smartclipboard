@@ -136,9 +136,9 @@ namespace SmartClipboard
             Check("Move pasted items to the top", s.MovePastedToTop, v => s.MovePastedToTop = v);
 
             Section("History");
-            var max = new NumericUpDown { Minimum = 10, Maximum = 2000, Increment = 10, Value = Math.Max(10, Math.Min(2000, s.MaxItems)), Width = S(100) };
+            var max = new NumericUpDown { Minimum = 1, Maximum = 5000, Increment = 10, Value = Math.Max(1, Math.Min(5000, s.MaxItems)), Width = S(100) };
             max.ValueChanged += (o, e) => { s.MaxItems = (int)max.Value; Changed(false); };
-            Row("Items to keep (pinned don't count)", max);
+            Row("Items to keep (oldest removed first, pinned always stay)", max);
             Check("Remember history after restart", s.PersistHistory, v => s.PersistHistory = v);
             Check("Capture images (screenshots, copied pictures)", s.CaptureImages, v => s.CaptureImages = v);
             Check("Capture copied files, photos and videos", s.CaptureFiles, v => s.CaptureFiles = v);
