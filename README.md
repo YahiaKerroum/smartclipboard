@@ -176,3 +176,5 @@ Running the exe again while it's already open brings the existing window to the 
 ## License
 
 [MIT](LICENSE)
+by yahia and islam
+
