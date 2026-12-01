@@ -6,6 +6,7 @@ using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
@@ -145,7 +146,8 @@ namespace SmartClipboard
             else if (allFiles)
             {
                 var paths = items.SelectMany(x => x.Files).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                steps.Add(plain ? TextData(string.Join("\r\n", paths.ToArray()), null) : FileData(paths));
+                bool asPaths = plain || s.PasteFilesAsPaths;
+                steps.Add(asPaths ? TextData(FormatPaths(paths, s.PathFormat, "\r\n"), null) : FileData(paths));
             }
             else
             {
@@ -160,9 +162,25 @@ namespace SmartClipboard
             switch (it.Kind)
             {
                 case ClipKind.Text: return TextData(it.Text, plain || !s.KeepFormatting ? null : it);
-                case ClipKind.Files: return plain ? TextData(string.Join("\r\n", it.Files), null) : FileData(it.Files);
+                case ClipKind.Files: return (plain || s.PasteFilesAsPaths) ? TextData(FormatPaths(it.Files, s.PathFormat, "\r\n"), null) : FileData(it.Files);
                 default: return ImageData(it);
             }
+        }
+
+        public static string FormatPath(string path, PathFormat fmt)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+            switch (fmt)
+            {
+                case PathFormat.Quoted: return "\"" + path + "\"";
+                case PathFormat.ForwardSlashes: return path.Replace('\\', '/');
+                default: return path;
+            }
+        }
+
+        public static string FormatPaths(IEnumerable<string> paths, PathFormat fmt, string separator)
+        {
+            return string.Join(separator ?? "\r\n", paths.Select(p => FormatPath(p, fmt)).ToArray());
         }
 
         public static DataObject TextData(string text, ClipItem rich)
@@ -245,7 +263,8 @@ namespace SmartClipboard
         public static readonly string[] Names =
         {
             "UPPERCASE", "lowercase", "Title Case", "Sentence case", "Trim whitespace",
-            "Join into one line", "Remove empty lines", "Sort lines", "Remove duplicate lines", "Reverse lines"
+            "Join into one line", "Remove empty lines", "Number lines", "Sort lines", "Remove duplicate lines", "Reverse lines",
+            "Format JSON", "Minify JSON", "Base64 encode", "Base64 decode", "URL encode", "URL decode"
         };
 
         public static string Apply(string name, string t)
@@ -263,11 +282,90 @@ namespace SmartClipboard
                 case "Trim whitespace": return string.Join(nl, lines.Select(l => l.Trim()).ToArray()).Trim();
                 case "Join into one line": return Regex.Replace(t, @"\s*\r?\n\s*", " ").Trim();
                 case "Remove empty lines": return string.Join(nl, lines.Where(l => l.Trim().Length > 0).ToArray());
+                case "Number lines":
+                    return string.Join(nl, lines.Select((l, i) => (i + 1) + ". " + l).ToArray());
                 case "Sort lines": return string.Join(nl, lines.OrderBy(l => l, StringComparer.CurrentCultureIgnoreCase).ToArray());
                 case "Remove duplicate lines": return string.Join(nl, lines.Distinct().ToArray());
                 case "Reverse lines": lines.Reverse(); return string.Join(nl, lines.ToArray());
+                case "Format JSON": return FormatJson(t, true);
+                case "Minify JSON": return FormatJson(t, false);
+                case "Base64 encode": return Convert.ToBase64String(Encoding.UTF8.GetBytes(t));
+                case "Base64 decode":
+                    try { return Encoding.UTF8.GetString(Convert.FromBase64String(t.Trim())); }
+                    catch { return t; }
+                case "URL encode": return Uri.EscapeDataString(t);
+                case "URL decode":
+                    try { return Uri.UnescapeDataString(t); }
+                    catch { return t; }
                 default: return t;
             }
+        }
+
+        static string FormatJson(string input, bool pretty)
+        {
+            if (string.IsNullOrWhiteSpace(input)) return input;
+            var sb = new StringBuilder();
+            int indent = 0;
+            bool inStr = false;
+            bool esc = false;
+            for (int i = 0; i < input.Length; i++)
+            {
+                char ch = input[i];
+                if (inStr)
+                {
+                    sb.Append(ch);
+                    if (esc) esc = false;
+                    else if (ch == '\\') esc = true;
+                    else if (ch == '"') inStr = false;
+                    continue;
+                }
+                if (char.IsWhiteSpace(ch)) continue;
+                if (ch == '"')
+                {
+                    inStr = true;
+                    sb.Append(ch);
+                }
+                else if (ch == '{' || ch == '[')
+                {
+                    sb.Append(ch);
+                    // Check for empty {} or []
+                    int j = i + 1;
+                    while (j < input.Length && char.IsWhiteSpace(input[j])) j++;
+                    if (j < input.Length && ((ch == '{' && input[j] == '}') || (ch == '[' && input[j] == ']')))
+                    {
+                        sb.Append(input[j]);
+                        i = j;
+                    }
+                    else if (pretty)
+                    {
+                        indent++;
+                        sb.Append("\r\n").Append(' ', indent * 2);
+                    }
+                }
+                else if (ch == '}' || ch == ']')
+                {
+                    if (pretty)
+                    {
+                        indent = Math.Max(0, indent - 1);
+                        sb.Append("\r\n").Append(' ', indent * 2);
+                    }
+                    sb.Append(ch);
+                }
+                else if (ch == ',')
+                {
+                    sb.Append(ch);
+                    if (pretty) sb.Append("\r\n").Append(' ', indent * 2);
+                }
+                else if (ch == ':')
+                {
+                    sb.Append(pretty ? ": " : ":");
+                }
+                else
+                {
+                    sb.Append(ch);
+                }
+            }
+            return sb.ToString();
         }
 
         public static string ColorAs(Color c, string format)

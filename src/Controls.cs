@@ -22,6 +22,7 @@ namespace SmartClipboard
         string glyph;
         bool hover, toggled;
         public Font GlyphFont = Fonts.Icon;
+        public Color? BgOverride;
 
         public GlyphButton(string glyph) { this.glyph = glyph; Cursor = Cursors.Hand; Size = new Size(S(32), S(32)); }
 
@@ -34,8 +35,9 @@ namespace SmartClipboard
         protected override void OnPaint(PaintEventArgs e)
         {
             Theme t = Theme.Current;
-            e.Graphics.Clear(Parent != null ? Parent.BackColor : t.Bg);
-            if (hover) Gfx.FillRound(e.Graphics, t.SurfaceHover, ClientRectangle, S(6));
+            Color bg = BgOverride ?? (Parent != null ? Parent.BackColor : t.Bg);
+            e.Graphics.Clear(bg);
+            if (hover) Gfx.FillRound(e.Graphics, t.SurfaceHover, ClientRectangle, t.SmallRadius);
             Gfx.Glyph(e.Graphics, glyph, GlyphFont, toggled ? t.Accent : hover ? t.Text : t.SubText, ClientRectangle);
         }
     }
@@ -50,7 +52,7 @@ namespace SmartClipboard
         {
             Box.BorderStyle = BorderStyle.None;
             Box.Font = Fonts.Ui;
-            Box.HandleCreated += (s, e) => Native.SendMessage(Box.Handle, Native.EM_SETCUEBANNER, (IntPtr)1, "Search your clipboard");
+            Box.HandleCreated += (s, e) => Native.SendMessage(Box.Handle, Native.EM_SETCUEBANNER, (IntPtr)1, "Search clipboard, apps, or labels…");
             Box.TextChanged += (s, e) => { clear.Visible = Box.TextLength > 0; };
             Box.GotFocus += (s, e) => Invalidate();
             Box.LostFocus += (s, e) => Invalidate();
@@ -66,8 +68,11 @@ namespace SmartClipboard
         public void ApplyTheme()
         {
             BackColor = Theme.Current.Input;
+            Box.Font = Fonts.Ui;
             Box.BackColor = Theme.Current.Input;
             Box.ForeColor = Theme.Current.Text;
+            clear.BgOverride = Theme.Current.Input;
+            PerformLayout();
             Invalidate(true);
         }
 
@@ -76,7 +81,7 @@ namespace SmartClipboard
             base.OnLayout(e);
             int cb = Height - S(10);
             clear.Bounds = new Rectangle(Width - cb - S(5), S(5), cb, cb);
-            Box.Left = S(36);
+            Box.Left = S(34);
             Box.Width = clear.Left - Box.Left - S(4);
             Box.Top = (Height - Box.Height) / 2;
         }
@@ -89,19 +94,17 @@ namespace SmartClipboard
             Graphics g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : t.Bg);
             var r = new Rectangle(0, 0, Width, Height);
-            Gfx.FillRound(g, t.Input, r, S(6));
-            Gfx.DrawRound(g, t.Border, r, S(6), 1f);
-            if (Box.Focused)
-                using (var p = new Pen(t.Accent, Math.Max(2, S(2))))
-                    g.DrawLine(p, S(6), Height - S(1), Width - S(6), Height - S(1));
-            Gfx.Glyph(g, Glyphs.Search, Fonts.IconSmall, t.SubText, new Rectangle(S(8), 0, S(22), Height));
+            int rad = t.SmallRadius;
+            Gfx.FillRound(g, t.Input, r, rad);
+            Gfx.DrawRound(g, Box.Focused ? t.Accent : t.Border, r, rad, Box.Focused ? 1.5f : 1f);
+            Gfx.Glyph(g, Glyphs.Search, Fonts.IconSmall, Box.Focused ? t.Accent : t.SubText, new Rectangle(S(8), 0, S(22), Height));
         }
     }
 
-    /// <summary>Row of filter chips: All, Text, Images, Files, Links, Pinned.</summary>
+    /// <summary>Row of filter chips: All, Text, Code, Images, Files, Links, Pinned.</summary>
     internal class FilterBar : FlatControl
     {
-        public static readonly string[] Labels = { "All", "Text", "Images", "Files", "Links", "Pinned" };
+        public static readonly string[] Labels = { "All", "Text", "Code", "Images", "Files", "Links", "Pinned" };
         public int Selected;
         public event Action Changed;
         readonly List<Rectangle> chips = new List<Rectangle>();
@@ -120,11 +123,25 @@ namespace SmartClipboard
         {
             chips.Clear();
             int x = 0;
-            foreach (string l in Labels)
+            int pad = S(16);
+            int gap = S(5);
+            int total = 0;
+            var widths = new int[Labels.Length];
+            for (int i = 0; i < Labels.Length; i++)
             {
-                int w = TextRenderer.MeasureText(g, l, Fonts.UiSmall, Size.Empty, TextFormatFlags.NoPadding).Width + S(20);
+                widths[i] = TextRenderer.MeasureText(g, Labels[i], Fonts.UiSmall, Size.Empty, TextFormatFlags.NoPadding).Width + pad;
+                total += widths[i] + (i > 0 ? gap : 0);
+            }
+            if (total > Width && Width > 0)
+            {
+                pad = Math.Max(S(10), pad - (total - Width) / Labels.Length);
+                gap = S(3);
+            }
+            for (int i = 0; i < Labels.Length; i++)
+            {
+                int w = TextRenderer.MeasureText(g, Labels[i], Fonts.UiSmall, Size.Empty, TextFormatFlags.NoPadding).Width + pad;
                 chips.Add(new Rectangle(x, 0, w, Height));
-                x += w + S(6);
+                x += w + gap;
             }
         }
 
@@ -159,9 +176,10 @@ namespace SmartClipboard
             {
                 Rectangle r = chips[i];
                 bool sel = i == Selected;
+                int rad = t.SmallRadius == S(2) ? S(3) : r.Height / 2;
                 Color fill = sel ? t.Accent : i == hover ? t.SurfaceHover : t.Surface;
-                Gfx.FillRound(g, fill, r, r.Height / 2);
-                if (!sel) Gfx.DrawRound(g, t.Border, r, r.Height / 2, 1f);
+                Gfx.FillRound(g, fill, r, rad);
+                if (!sel) Gfx.DrawRound(g, t.Border, r, rad, 1f);
                 TextRenderer.DrawText(g, Labels[i], Fonts.UiSmall, r, sel ? t.AccentText : t.Text, Gfx.Center);
             }
         }
@@ -171,10 +189,11 @@ namespace SmartClipboard
     internal class BottomBar : FlatControl
     {
         public int SelectedCount, TotalCount;
-        public bool Paused;
+        public bool Paused, SelectionAllFiles;
         public int Limit;
+        public SortMode SortBy = SortMode.Recent;
         public string Hotkey = "";
-        public event Action PasteClicked, PlainClicked, ClearClicked, ResumeClicked;
+        public event Action PasteClicked, PlainClicked, CopyPathsClicked, ClearClicked, ResumeClicked, SortClicked;
         /// <summary>Raised with the screen point to drop the history-limit menu at.</summary>
         public event Action<Point> LimitClicked;
 
@@ -188,15 +207,26 @@ namespace SmartClipboard
         {
             buttons.Clear();
             var defs = new List<Btn>();
+            bool narrow = Width < S(385);
             if (SelectedCount > 0)
             {
                 defs.Add(new Btn { Text = "Clear", Click = () => Fire(ClearClicked) });
-                defs.Add(new Btn { Text = "Plain text", Click = () => Fire(PlainClicked) });
+                if (SelectionAllFiles)
+                {
+                    defs.Add(new Btn { Text = narrow ? "Copy path" : (SelectedCount > 1 ? "Copy paths" : "Copy path"), Click = () => Fire(CopyPathsClicked) });
+                    defs.Add(new Btn { Text = narrow ? "As text" : (SelectedCount > 1 ? "Paste paths" : "Paste path"), Click = () => Fire(PlainClicked) });
+                }
+                else
+                {
+                    defs.Add(new Btn { Text = narrow ? "Plain" : "Plain text", Click = () => Fire(PlainClicked) });
+                }
                 defs.Add(new Btn { Text = SelectedCount > 1 ? "Paste " + SelectedCount : "Paste", Primary = true, Click = () => Fire(PasteClicked) });
             }
             else
             {
-                Btn limit = new Btn { Text = "Limit " + Limit + " ▾" };
+                if (!narrow)
+                    defs.Add(new Btn { Text = SortBy == SortMode.MostUsed ? "Most used" : "Recent", Click = () => Fire(SortClicked) });
+                Btn limit = new Btn { Text = "Limit " + Limit + " \u25BE" };
                 limit.Click = () => { if (LimitClicked != null) LimitClicked(PointToScreen(new Point(limit.R.Left, limit.R.Top))); };
                 defs.Add(limit);
                 if (Paused) defs.Add(new Btn { Text = "Resume", Primary = true, Click = () => Fire(ResumeClicked) });
@@ -205,7 +235,7 @@ namespace SmartClipboard
             int h = S(30), x = Width - S(10), y = (Height - h) / 2;
             for (int i = defs.Count - 1; i >= 0; i--)
             {
-                int w = TextRenderer.MeasureText(g, defs[i].Text, Fonts.UiSemi, Size.Empty, TextFormatFlags.NoPadding).Width + S(24);
+                int w = TextRenderer.MeasureText(g, defs[i].Text, Fonts.UiSemi, Size.Empty, TextFormatFlags.NoPadding).Width + S(20);
                 x -= w;
                 defs[i].R = new Rectangle(x, y, w, h);
                 x -= S(6);
@@ -236,31 +266,38 @@ namespace SmartClipboard
         {
             Theme t = Theme.Current;
             Graphics g = e.Graphics;
-            g.Clear(t.Bg);
-            using (var p = new Pen(t.Border)) g.DrawLine(p, S(10), 0, Width - S(10), 0);
+            g.Clear(t.HeaderBg);
+            using (var p = new Pen(t.Border)) g.DrawLine(p, 0, 0, Width, 0);
             LayoutButtons(g);
 
             int textRight = buttons.Count > 0 ? buttons[0].R.Left - S(8) : Width - S(12);
-            var tr = new Rectangle(S(14), 0, textRight - S(14), Height);
+            var tr = new Rectangle(S(14), 0, Math.Max(0, textRight - S(14)), Height);
             if (SelectedCount > 0)
+            {
                 TextRenderer.DrawText(g, SelectedCount + " selected", Fonts.UiSemi, tr, t.Text, Gfx.Line);
+            }
             else if (Paused)
+            {
                 TextRenderer.DrawText(g, "Capture paused", Fonts.UiSemi, tr, t.Danger, Gfx.Line);
+            }
             else
             {
                 string s = TotalCount == 1 ? "1 item" : TotalCount + " items";
                 Size sz = TextRenderer.MeasureText(g, s, Fonts.UiSemi, Size.Empty, TextFormatFlags.NoPadding);
                 TextRenderer.DrawText(g, s, Fonts.UiSemi, tr, t.Text, Gfx.Line);
-                var hr = new Rectangle(tr.X + sz.Width + S(10), 0, tr.Width - sz.Width - S(10), Height);
-                TextRenderer.DrawText(g, "Ctrl+click to select several  ·  " + Hotkey, Fonts.UiSmall, hr, t.SubText, Gfx.Line);
+                if (tr.Width - sz.Width > S(50))
+                {
+                    var hr = new Rectangle(tr.X + sz.Width + S(10), 0, tr.Width - sz.Width - S(10), Height);
+                    TextRenderer.DrawText(g, Hotkey, Fonts.UiSmall, hr, t.SubText, Gfx.Line);
+                }
             }
 
             for (int i = 0; i < buttons.Count; i++)
             {
                 Btn b = buttons[i];
                 Color fill = b.Primary ? (i == hover ? Theme.Blend(t.Accent, t.Text, 0.12f) : t.Accent) : (i == hover ? t.SurfaceHover : t.Surface);
-                Gfx.FillRound(g, fill, b.R, S(6));
-                if (!b.Primary) Gfx.DrawRound(g, t.Border, b.R, S(6), 1f);
+                Gfx.FillRound(g, fill, b.R, t.SmallRadius);
+                if (!b.Primary) Gfx.DrawRound(g, t.Border, b.R, t.SmallRadius, 1f);
                 TextRenderer.DrawText(g, b.Text, Fonts.UiSemi, b.R, b.Primary ? t.AccentText : t.Text, Gfx.Center);
             }
         }

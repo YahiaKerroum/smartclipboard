@@ -10,7 +10,12 @@ using Microsoft.Win32;
 
 namespace SmartClipboard
 {
-    internal enum ThemeMode { System, Dark, Light }
+    internal enum ThemeMode { System, Dark, Light, Midnight, Nord, Dracula, WarmLight }
+    internal enum CardDensity { Compact, Comfortable, Expanded }
+    internal enum CornerStyle { Sharp, Rounded, Pill }
+    internal enum FontScale { Small, Normal, Large }
+    internal enum PathFormat { Standard, Quoted, ForwardSlashes }
+    internal enum SortMode { Recent, MostUsed }
 
     /// <summary>User preferences, persisted as a simple key=value file in the data folder.</summary>
     internal class AppSettings
@@ -18,25 +23,35 @@ namespace SmartClipboard
         // Appearance
         public ThemeMode Theme = ThemeMode.System;
         public string Accent = "System";
+        public string CustomAccentHex = "#0078D4";
         public bool TopMost = true;
         public int Opacity = 100;
-        public bool Compact = false;
+        public CardDensity Density = CardDensity.Comfortable;
+        public CornerStyle CornerStyle = CornerStyle.Rounded;
+        public FontScale FontScale = FontScale.Normal;
+        public bool ShowTypeStripe = true;
+        public bool ShowCardBorders = true;
+        public bool ShowBadges = true;
+        public bool ShowMetadata = true;
 
         // Global shortcut that opens the window
         public bool HotkeyCtrl = false, HotkeyAlt = true, HotkeyShift = false, HotkeyWin = true;
         public string HotkeyKey = "V";
 
-        // Pasting
+        // Pasting & Paths
         public bool ClickToPaste = true;
         public bool HideAfterPaste = false;
         public bool MovePastedToTop = false;
         public bool KeepFormatting = true;
+        public PathFormat PathFormat = PathFormat.Standard;
+        public bool PasteFilesAsPaths = false;
         public string Separator = "NewLine";
         public string CustomSeparator = " | ";
         public bool SelectionOrder = true;
 
         // History & privacy
         public int MaxItems = 200;
+        public SortMode SortBy = SortMode.Recent;
         public bool PersistHistory = true;
         public bool CaptureImages = true;
         public bool CaptureFiles = true;
@@ -44,6 +59,7 @@ namespace SmartClipboard
         public string IgnoredApps = "";
         public bool PinnedOnTop = true;
         public bool HoverPreview = true;
+        public bool ShowToast = true;
         public bool Paused = false;
 
         // State
@@ -52,6 +68,9 @@ namespace SmartClipboard
 
         public static readonly string[] SeparatorNames = { "NewLine", "BlankLine", "Space", "Comma", "Tab", "None", "Custom" };
         public static readonly string[] SeparatorLabels = { "New line", "Blank line", "Space", "Comma", "Tab", "Nothing", "Custom…" };
+
+        public static readonly string[] ThemeNames = { "System", "Dark", "Light", "Midnight", "Nord", "Dracula", "WarmLight" };
+        public static readonly string[] ThemeLabels = { "Match Windows", "Dark", "Light", "Midnight (OLED)", "Nord", "Dracula", "Warm Paper" };
 
         static string FilePath { get { return Path.Combine(Program.DataDir, "settings.ini"); } }
 
@@ -115,9 +134,16 @@ namespace SmartClipboard
                 {
                     int eq = line.IndexOf('=');
                     if (eq <= 0) continue;
-                    FieldInfo f = typeof(AppSettings).GetField(line.Substring(0, eq).Trim(), BindingFlags.Public | BindingFlags.Instance);
+                    string key = line.Substring(0, eq).Trim();
+                    string val = line.Substring(eq + 1);
+                    if (key == "Compact")
+                    {
+                        if (val.Trim().Equals("true", StringComparison.OrdinalIgnoreCase)) s.Density = CardDensity.Compact;
+                        continue;
+                    }
+                    FieldInfo f = typeof(AppSettings).GetField(key, BindingFlags.Public | BindingFlags.Instance);
                     if (f == null) continue;
-                    try { f.SetValue(s, Parse(f.FieldType, line.Substring(eq + 1))); } catch { }
+                    try { f.SetValue(s, Parse(f.FieldType, val)); } catch { }
                 }
             }
             catch { }

@@ -27,6 +27,7 @@ namespace SmartClipboard
         public string Hash;
         public DateTime Time = DateTime.Now;
         public string Source = "";
+        public string Label = "";
         public bool Pinned;
         public int Uses;
 
@@ -232,6 +233,18 @@ namespace SmartClipboard
             }
         }
 
+        public bool HasPaths
+        {
+            get { return (Kind == ClipKind.Files && Files.Length > 0) || (Kind == ClipKind.Text && TextKind == TextKind.Path); }
+        }
+
+        public IEnumerable<string> GetPaths()
+        {
+            if (Kind == ClipKind.Files) return Files;
+            if (Kind == ClipKind.Text && TextKind == TextKind.Path && Text != null) return new[] { Text.Trim() };
+            return new string[0];
+        }
+
         public string SearchText
         {
             get
@@ -239,7 +252,7 @@ namespace SmartClipboard
                 if (searchText == null)
                 {
                     string body = Kind == ClipKind.Text ? Text : Kind == ClipKind.Files ? string.Join(" ", Files) : "image picture screenshot";
-                    searchText = body + " " + Source + " " + KindLabel;
+                    searchText = (Label ?? "") + " " + body + " " + Source + " " + KindLabel;
                 }
                 return searchText;
             }
@@ -268,7 +281,7 @@ namespace SmartClipboard
     /// <summary>Loads and saves the history (binary file + PNGs for images).</summary>
     internal static class HistoryStore
     {
-        const int Version = 1;
+        const int Version = 2;
         static string FilePath { get { return Path.Combine(Program.DataDir, "history.bin"); } }
         public static string ImagesDir { get { return Path.Combine(Program.DataDir, "images"); } }
 
@@ -291,7 +304,8 @@ namespace SmartClipboard
                 if (!File.Exists(FilePath)) return list;
                 using (var r = new BinaryReader(File.OpenRead(FilePath), Encoding.UTF8))
                 {
-                    if (r.ReadInt32() != Version) return list;
+                    int ver = r.ReadInt32();
+                    if (ver < 1 || ver > Version) return list;
                     int n = r.ReadInt32();
                     for (int i = 0; i < n; i++)
                     {
@@ -310,6 +324,7 @@ namespace SmartClipboard
                         it.Source = Str(r) ?? "";
                         it.Pinned = r.ReadBoolean();
                         it.Uses = r.ReadInt32();
+                        if (ver >= 2) it.Label = Str(r) ?? "";
                         if (it.Kind == ClipKind.Text && it.TextKind == TextKind.Color) it.Classify();
                         if (it.Kind == ClipKind.Image && !File.Exists(ImagePath(it) ?? "")) continue;
                         list.Add(it);
@@ -347,6 +362,7 @@ namespace SmartClipboard
                         Str(w, it.Source);
                         w.Write(it.Pinned);
                         w.Write(it.Uses);
+                        Str(w, it.Label);
                     }
                 }
                 if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);

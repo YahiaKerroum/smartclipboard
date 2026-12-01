@@ -12,14 +12,16 @@ namespace SmartClipboard
     internal class Theme
     {
         public bool Dark;
-        public Color Bg, Surface, SurfaceHover, SurfaceSel, Border, Text, SubText, Accent, AccentText, Input, Danger, Track;
+        public Color Bg, HeaderBg, Surface, SurfaceHover, SurfaceSel, Border, Text, SubText, Accent, AccentText, Input, Danger, Success, Track;
+        public int CardRadius, SmallRadius;
+        public bool ShowCardBorders, ShowTypeStripe, ShowBadges, ShowMetadata;
 
         public static Theme Current;
         public static float Scale = 1f;
 
         public static int S(int v) { return (int)Math.Round(v * Scale); }
 
-        public static readonly string[] AccentNames = { "System", "Blue", "Purple", "Green", "Orange", "Pink", "Red", "Teal" };
+        public static readonly string[] AccentNames = { "System", "Blue", "Purple", "Green", "Orange", "Pink", "Red", "Teal", "Custom" };
 
         static readonly Dictionary<string, int[]> Named = new Dictionary<string, int[]>
         {
@@ -35,24 +37,80 @@ namespace SmartClipboard
 
         public static Theme Build(AppSettings s)
         {
-            bool dark = s.Theme == ThemeMode.Dark || (s.Theme == ThemeMode.System && !SystemUsesLightTheme());
-            var t = new Theme { Dark = dark };
-            if (dark)
+            ThemeMode mode = s.Theme;
+            if (mode == ThemeMode.System) mode = SystemUsesLightTheme() ? ThemeMode.Light : ThemeMode.Dark;
+            bool dark = mode != ThemeMode.Light && mode != ThemeMode.WarmLight;
+            var t = new Theme
             {
-                t.Bg = C(0x1C1C1C); t.Surface = C(0x2A2A2A); t.Border = C(0x3A3A3A); t.Text = C(0xF3F3F3);
-                t.SubText = C(0x9D9D9D); t.Input = C(0x262626); t.Danger = C(0xFF6B6B); t.Track = C(0x5A5A5A);
-            }
-            else
+                Dark = dark,
+                ShowCardBorders = s.ShowCardBorders,
+                ShowTypeStripe = s.ShowTypeStripe,
+                ShowBadges = s.ShowBadges,
+                ShowMetadata = s.ShowMetadata,
+                CardRadius = s.CornerStyle == CornerStyle.Sharp ? S(3) : s.CornerStyle == CornerStyle.Pill ? S(13) : S(8),
+                SmallRadius = s.CornerStyle == CornerStyle.Sharp ? S(2) : s.CornerStyle == CornerStyle.Pill ? S(9) : S(6)
+            };
+
+            switch (mode)
             {
-                t.Bg = C(0xF3F3F3); t.Surface = C(0xFFFFFF); t.Border = C(0xE0E0E0); t.Text = C(0x1B1B1B);
-                t.SubText = C(0x5F5F5F); t.Input = C(0xFFFFFF); t.Danger = C(0xC42B1C); t.Track = C(0xBDBDBD);
+                case ThemeMode.Midnight:
+                    t.Bg = C(0x0B0D12); t.HeaderBg = C(0x11141C); t.Surface = C(0x161A24); t.Border = C(0x282E3F);
+                    t.Text = C(0xF0F4FC); t.SubText = C(0x8D97AC); t.Input = C(0x141822); t.Danger = C(0xFF6B6B);
+                    t.Success = C(0x4ADE80); t.Track = C(0x3D465C);
+                    break;
+                case ThemeMode.Nord:
+                    t.Bg = C(0x242933); t.HeaderBg = C(0x2A303C); t.Surface = C(0x2E3440); t.Border = C(0x434C5E);
+                    t.Text = C(0xECEFF4); t.SubText = C(0xA5B1C6); t.Input = C(0x2B303B); t.Danger = C(0xBF616A);
+                    t.Success = C(0xA3BE8C); t.Track = C(0x4C566A);
+                    break;
+                case ThemeMode.Dracula:
+                    t.Bg = C(0x191A24); t.HeaderBg = C(0x20222F); t.Surface = C(0x252736); t.Border = C(0x3B3E54);
+                    t.Text = C(0xF8F8F2); t.SubText = C(0x9FA8C7); t.Input = C(0x21222C); t.Danger = C(0xFF5555);
+                    t.Success = C(0x50FA7B); t.Track = C(0x4D526D);
+                    break;
+                case ThemeMode.WarmLight:
+                    t.Bg = C(0xF5F1EB); t.HeaderBg = C(0xEDE7DD); t.Surface = C(0xFFFDF9); t.Border = C(0xDFD7CA);
+                    t.Text = C(0x241F1A); t.SubText = C(0x6E655B); t.Input = C(0xFFFDF9); t.Danger = C(0xC42B1C);
+                    t.Success = C(0x15803D); t.Track = C(0xC2B8A8);
+                    break;
+                case ThemeMode.Light:
+                    t.Bg = C(0xF3F3F5); t.HeaderBg = C(0xEAECEF); t.Surface = C(0xFFFFFF); t.Border = C(0xDFDFE4);
+                    t.Text = C(0x1B1B1E); t.SubText = C(0x5E6068); t.Input = C(0xFFFFFF); t.Danger = C(0xC42B1C);
+                    t.Success = C(0x0F7B0F); t.Track = C(0xBDBDC4);
+                    break;
+                default: // Dark
+                    t.Bg = C(0x1B1C20); t.HeaderBg = C(0x212328); t.Surface = C(0x27292F); t.Border = C(0x383B44);
+                    t.Text = C(0xF3F4F6); t.SubText = C(0x9CA0AB); t.Input = C(0x22242A); t.Danger = C(0xFF6B6B);
+                    t.Success = C(0x4ADE80); t.Track = C(0x525663);
+                    break;
             }
+
+            Color customColor;
             int[] named;
-            t.Accent = Named.TryGetValue(s.Accent ?? "", out named) ? C(dark ? named[0] : named[1]) : SystemAccent(dark);
+            if (string.Equals(s.Accent, "Custom", StringComparison.OrdinalIgnoreCase) && ClipItem.TryParseColor(s.CustomAccentHex ?? "", out customColor))
+                t.Accent = Color.FromArgb(255, customColor.R, customColor.G, customColor.B);
+            else if (Named.TryGetValue(s.Accent ?? "", out named))
+                t.Accent = C(dark ? named[0] : named[1]);
+            else
+                t.Accent = SystemAccent(dark);
+
             t.AccentText = Luma(t.Accent) > 0.55 ? Color.Black : Color.White;
             t.SurfaceHover = dark ? Blend(t.Surface, Color.White, 0.06f) : Blend(t.Surface, t.Accent, 0.05f);
             t.SurfaceSel = Blend(t.Surface, t.Accent, dark ? 0.22f : 0.13f);
             return t;
+        }
+
+        public static Color AccentSwatchColor(string name, bool dark, string customHex)
+        {
+            if (name == "Custom")
+            {
+                Color c;
+                if (ClipItem.TryParseColor(customHex ?? "", out c)) return Color.FromArgb(255, c.R, c.G, c.B);
+                return C(0x0078D4);
+            }
+            int[] named;
+            if (Named.TryGetValue(name ?? "", out named)) return C(dark ? named[0] : named[1]);
+            return SystemAccent(dark);
         }
 
         public static bool SystemUsesLightTheme()
@@ -129,10 +187,12 @@ namespace SmartClipboard
     /// <summary>Segoe Fluent Icons code points.</summary>
     internal static class Glyphs
     {
-        public const string Text = "", Link = "", Mail = "", Color = "", Code = "",
-            Number = "", Folder = "", Image = "", Video = "", Audio = "", Document = "",
-            Search = "", Settings = "", Close = "", Pin = "", Unpin = "", Delete = "",
-            Pause = "", Play = "", Paste = "", Check = "", Clear = "", OnTop = "";
+        public const string Text = "\uE8D2", Link = "\uE71B", Mail = "\uE715", Color = "\uE790", Code = "\uE943",
+            Number = "\uE8EF", Folder = "\uE8B7", Image = "\uEB9F", Video = "\uE714", Audio = "\uE8D6", Document = "\uE8A5",
+            Search = "\uE721", Settings = "\uE713", Close = "\uE8BB", Pin = "\uE718", Unpin = "\uE77A", Delete = "\uE74D",
+            Pause = "\uE769", Play = "\uE768", Paste = "\uE77F", Check = "\uE73E", Clear = "\uE711", OnTop = "\uE8A7",
+            Copy = "\uE8C8", Edit = "\uE70F", Tag = "\uE8EC", Add = "\uE710", Sort = "\uE8CB", FolderOpen = "\uE838",
+            Palette = "\uE790", Info = "\uE946", History = "\uE81C", Shield = "\uEA18";
 
         public static string For(ClipItem it)
         {
@@ -165,16 +225,20 @@ namespace SmartClipboard
     internal static class Fonts
     {
         public static Font Ui, UiSmall, UiSemi, Title, Mono, Icon, IconSmall, IconLarge;
+        static FontScale currentScale = (FontScale)(-1);
 
-        public static void Init()
+        public static void Init(FontScale scale = FontScale.Normal)
         {
+            if (Ui != null && scale == currentScale) return;
+            currentScale = scale;
+            float delta = scale == FontScale.Small ? -0.75f : scale == FontScale.Large ? 1.0f : 0f;
             string ui = Has("Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
             string semi = Has("Segoe UI Variable Text Semibold") ? "Segoe UI Variable Text Semibold" : null;
-            Ui = new Font(ui, 9.75f);
-            UiSmall = new Font(ui, 8.25f);
-            UiSemi = semi != null ? new Font(semi, 9.75f) : new Font(ui, 9.75f, FontStyle.Bold);
-            Title = semi != null ? new Font(semi, 10.5f) : new Font(ui, 10.5f, FontStyle.Bold);
-            Mono = new Font(Has("Cascadia Mono") ? "Cascadia Mono" : "Consolas", 9f);
+            Ui = new Font(ui, 9.75f + delta);
+            UiSmall = new Font(ui, 8.25f + delta * 0.7f);
+            UiSemi = semi != null ? new Font(semi, 9.75f + delta) : new Font(ui, 9.75f + delta, FontStyle.Bold);
+            Title = semi != null ? new Font(semi, 10.5f + delta * 0.5f) : new Font(ui, 10.5f + delta * 0.5f, FontStyle.Bold);
+            Mono = new Font(Has("Cascadia Mono") ? "Cascadia Mono" : "Consolas", 9f + delta);
             string ic = Has("Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
             Icon = new Font(ic, 11f);
             IconSmall = new Font(ic, 8.5f);

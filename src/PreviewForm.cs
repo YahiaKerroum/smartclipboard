@@ -152,7 +152,7 @@ namespace SmartClipboard
                 {
                     Size s = big != null ? Fit(big.Width, big.Height, S(320), S(240)) : new Size(S(96), S(96));
                     int rows = Math.Min(item.Files.Length, 8) + (item.Files.Length > 8 ? 1 : 0);
-                    int w = Math.Max(s.Width, S(300)) + pad * 2;
+                    int w = Math.Max(s.Width, S(360)) + pad * 2;
                     return new Size(w, pad + s.Height + S(12) + rows * S(20) + footer + pad);
                 }
                 default:
@@ -209,12 +209,12 @@ namespace SmartClipboard
                     int y = r.Bottom + S(12);
                     foreach (string f in item.Files.Take(8))
                     {
-                        TextRenderer.DrawText(g, System.IO.Path.GetFileName(f.TrimEnd('\\')), Fonts.Ui, new Rectangle(pad, y, Width - pad * 2, S(20)), t.Text, Gfx.Line | TextFormatFlags.PathEllipsis);
+                        TextRenderer.DrawText(g, f, Fonts.Ui, new Rectangle(pad, y, Width - pad * 2, S(20)), t.Text, Gfx.Line | TextFormatFlags.PathEllipsis);
                         y += S(20);
                     }
                     if (item.Files.Length > 8)
                         TextRenderer.DrawText(g, "+ " + (item.Files.Length - 8) + " more", Fonts.Ui, new Rectangle(pad, y, Width - pad * 2, S(20)), t.SubText, Gfx.Line);
-                    footer = (item.Meta ?? item.KindLabel) + Source();
+                    footer = (item.Meta ?? item.KindLabel) + LabelInfo() + Source();
                     break;
                 }
                 default:
@@ -222,8 +222,8 @@ namespace SmartClipboard
                     {
                         var sw = new Rectangle(pad, pad, Width - pad * 2, S(96));
                         if (item.Swatch.A < 255) Gfx.DrawChecker(g, sw, t.Surface);
-                        Gfx.FillRound(g, item.Swatch, sw, S(8));
-                        Gfx.DrawRound(g, Color.FromArgb(50, t.Text), sw, S(8), 1f);
+                        Gfx.FillRound(g, item.Swatch, sw, t.CardRadius);
+                        Gfx.DrawRound(g, Color.FromArgb(50, t.Text), sw, t.CardRadius, 1f);
                         int y = sw.Bottom + S(10);
                         foreach (string fmt in new[] { "HEX", "RGB", "HSL" })
                         {
@@ -238,14 +238,21 @@ namespace SmartClipboard
                     string txt = item.Text ?? "";
                     int words = Regex.Matches(txt, @"\S+").Count;
                     int lines = txt.Split('\n').Length;
-                    footer = txt.Length.ToString("N0") + " chars  ·  " + words.ToString("N0") + " words  ·  " + lines.ToString("N0") + (lines == 1 ? " line" : " lines") + Source();
+                    string extra = "";
+                    if (item.TextKind == TextKind.Path)
+                    {
+                        string pt = txt.Trim();
+                        extra = System.IO.Directory.Exists(pt) ? "  \u00B7  Folder" : System.IO.File.Exists(pt) ? "  \u00B7  File exists" : "  \u00B7  Not found";
+                    }
+                    footer = txt.Length.ToString("N0") + " chars  \u00B7  " + words.ToString("N0") + " words  \u00B7  " + lines.ToString("N0") + (lines == 1 ? " line" : " lines") + extra + LabelInfo() + Source();
                     break;
             }
             using (var p = new Pen(t.Border)) g.DrawLine(p, pad, footerR.Top - S(6), Width - pad, footerR.Top - S(6));
             TextRenderer.DrawText(g, footer, Fonts.UiSmall, footerR, t.SubText, Gfx.Line);
         }
 
-        string Source() { return string.IsNullOrEmpty(item.Source) ? "" : "  ·  from " + item.Source; }
+        string LabelInfo() { return string.IsNullOrEmpty(item.Label) ? "" : "  \u00B7  [" + item.Label + "]"; }
+        string Source() { return string.IsNullOrEmpty(item.Source) ? "" : "  \u00B7  from " + item.Source; }
 
         protected override void Dispose(bool disposing)
         {

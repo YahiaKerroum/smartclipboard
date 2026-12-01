@@ -28,7 +28,7 @@ namespace SmartClipboard
         readonly SearchBox search;
         readonly FilterBar filters;
         readonly BottomBar bottom;
-        readonly GlyphButton btnPause, btnTop, btnSettings, btnClose;
+        readonly GlyphButton btnAdd, btnPause, btnTop, btnSettings, btnClose;
         readonly ToolTip tips = new ToolTip { ShowAlways = true, InitialDelay = 400 };
         readonly Worker worker = new Worker();
         readonly PreviewForm preview;
@@ -60,8 +60,8 @@ namespace SmartClipboard
             startHidden = hidden;
             this.openSettingsOnStart = openSettingsOnStart;
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Scale = g.DpiX / 96f;
-            Fonts.Init();
             settings = AppSettings.Load();
+            Fonts.Init(settings.FontScale);
             Theme.Current = Theme.Build(settings);
             items = HistoryStore.Load();
             appIcon = LoadAppIcon(32);
@@ -82,6 +82,7 @@ namespace SmartClipboard
             filters = new FilterBar();
             list = new ClipList();
             bottom = new BottomBar();
+            btnAdd = HeaderButton(Glyphs.Add, "New snippet (Ctrl+N)", CreateSnippet);
             btnPause = HeaderButton(Glyphs.Pause, "Pause capture", TogglePause);
             btnTop = HeaderButton(Glyphs.Pin, "Keep on top", () => { settings.TopMost = !settings.TopMost; settings.Save(); ApplySettings(); });
             btnSettings = HeaderButton(Glyphs.Settings, "Settings (Ctrl+,)", OpenSettings);
@@ -92,6 +93,7 @@ namespace SmartClipboard
             filters.Changed += RefreshView;
             list.PasteRequested += PasteItems;
             list.ContextRequested += ShowItemMenu;
+            list.CopyRequested += it => CopyItemOrPath(new List<ClipItem> { it });
             list.PinToggled += it => TogglePin(new List<ClipItem> { it });
             list.DeleteRequested += it => DeleteItems(new List<ClipItem> { it });
             list.ThumbNeeded += RequestThumb;
@@ -100,14 +102,17 @@ namespace SmartClipboard
             list.DragDataProvider = its => { preview.HidePreview(); return ClipData.BuildDragData(Order(its), settings); };
             bottom.PasteClicked += () => PasteItems(new List<ClipItem>(list.Selection), false);
             bottom.PlainClicked += () => PasteItems(new List<ClipItem>(list.Selection), true);
+            bottom.CopyPathsClicked += () => CopyPaths(new List<ClipItem>(list.Selection), null);
             bottom.ClearClicked += list.ClearSelection;
             bottom.ResumeClicked += TogglePause;
+            bottom.SortClicked += ToggleSort;
             bottom.LimitClicked += ShowLimitMenu;
             Controls.AddRange(new Control[] { search, filters, list, bottom });
 
             // Tray icon
             var menu = new ContextMenuStrip { Font = Fonts.Ui };
             AddMenu(menu.Items, "Show / hide", null, ToggleVisible).Font = Fonts.UiSemi;
+            AddMenu(menu.Items, "New snippet…", null, CreateSnippet);
             AddMenu(menu.Items, "Settings…", null, OpenSettings);
             trayPause = AddMenu(menu.Items, "Pause capture", null, TogglePause);
             menu.Items.Add(new ToolStripSeparator());
@@ -448,6 +453,7 @@ namespace SmartClipboard
 
         bool ApplySettings()
         {
+            Fonts.Init(settings.FontScale);
             Theme.Current = Theme.Build(settings);
             ToolStripManager.Renderer = new MenuRenderer(Theme.Current);
             BackColor = Theme.Current.Bg;
@@ -455,9 +461,11 @@ namespace SmartClipboard
             double op = Math.Max(60, Math.Min(100, settings.Opacity)) / 100.0;
             if (Math.Abs(Opacity - op) > 0.001) Opacity = op;
             list.ClickToPaste = settings.ClickToPaste;
-            list.Compact = settings.Compact;
+            list.Density = settings.Density;
+            foreach (var b in new[] { btnAdd, btnPause, btnTop, btnSettings, btnClose }) b.BgOverride = Theme.Current.HeaderBg;
             search.ApplyTheme();
             bottom.Hotkey = settings.HotkeyText;
+            bottom.SortBy = settings.SortBy;
             tips.SetToolTip(btnClose, "Hide (Esc / " + settings.HotkeyText + ")");
             tray.Text = "Smart Clipboard  ·  " + settings.HotkeyText;
             bool ok = !IsHandleCreated || RegisterHotkey();
@@ -496,6 +504,7 @@ namespace SmartClipboard
             trayPause.Checked = settings.Paused;
             bottom.Paused = settings.Paused;
             bottom.Invalidate();
+            Invalidate(new Rectangle(0, 0, Width, HeaderHeight));
         }
 
         void TogglePause()
@@ -503,13 +512,27 @@ namespace SmartClipboard
             settings.Paused = !settings.Paused;
             settings.Save();
             UpdateChrome();
+            ShowToast(settings.Paused ? "Capture paused" : "Capture resumed", !settings.Paused);
+        }
+
+        void ToggleSort()
+        {
+            settings.SortBy = settings.SortBy == SortMode.Recent ? SortMode.MostUsed : SortMode.Recent;
+            settings.Save();
+            RefreshView();
+            ShowToast(settings.SortBy == SortMode.MostUsed ? "Sorted by most used" : "Sorted by recent");
+        }
+
+        void ShowToast(string message, bool success = true)
+        {
+            if (settings.ShowToast) list.ShowToast(message, success);
         }
 
         void OpenSettings()
         {
             if (settingsForm != null && !settingsForm.IsDisposed) { settingsForm.Activate(); return; }
             preview.HidePreview();
-            settingsForm = new SettingsForm(settings, ApplySettings, ClearHistory, appIcon);
+            settingsForm = new SettingsForm(settings, items, ApplySettings, ClearHistory, ExportHistory, appIcon);
             settingsForm.FormClosed += (s, e) => { settingsForm = null; };
             settingsForm.Show();
             settingsForm.Activate();
@@ -521,15 +544,16 @@ namespace SmartClipboard
         {
             if (search == null || btnClose == null) return;
             int w = ClientSize.Width, h = ClientSize.Height, m = S(12), edge = S(5);
-            int hh = HeaderHeight, bs = S(32), by = (hh - bs) / 2;
+            int hh = HeaderHeight, bs = S(28), by = (hh - bs) / 2;
             btnClose.SetBounds(w - S(10) - bs, by, bs, bs);
             btnSettings.SetBounds(btnClose.Left - bs - S(2), by, bs, bs);
             btnTop.SetBounds(btnSettings.Left - bs - S(2), by, bs, bs);
             btnPause.SetBounds(btnTop.Left - bs - S(2), by, bs, bs);
-            search.SetBounds(m, hh, w - m * 2, S(36));
-            filters.SetBounds(m, search.Bottom + S(10), w - m * 2, S(28));
+            btnAdd.SetBounds(btnPause.Left - bs - S(2), by, bs, bs);
+            search.SetBounds(m, hh + S(8), w - m * 2, S(36));
+            filters.SetBounds(m, search.Bottom + S(9), w - m * 2, S(28));
             int bh = S(46);
-            bottom.SetBounds(edge, h - bh - edge, w - edge * 2, bh);
+            bottom.SetBounds(0, h - bh, w, bh);
             list.SetBounds(edge, filters.Bottom + S(8), w - edge * 2, Math.Max(0, bottom.Top - filters.Bottom - S(8)));
         }
 
@@ -539,10 +563,23 @@ namespace SmartClipboard
             Graphics g = e.Graphics;
             g.Clear(t.Bg);
             int hh = HeaderHeight, ic = S(20);
+            using (var hb = new SolidBrush(t.HeaderBg)) g.FillRectangle(hb, 0, 0, Width, hh);
+            using (var hp = new Pen(t.Border)) g.DrawLine(hp, 0, hh - 1, Width, hh - 1);
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(headerIcon, new Rectangle(S(16), (hh - ic) / 2, ic, ic));
-            int tx = S(16) + ic + S(10);
-            TextRenderer.DrawText(g, "Smart Clipboard", Fonts.Title, new Rectangle(tx, 0, btnPause.Left - tx - S(4), hh), t.Text, Gfx.Line);
+            g.DrawImage(headerIcon, new Rectangle(S(14), (hh - ic) / 2, ic, ic));
+            int tx = S(14) + ic + S(9);
+            string title = "Smart Clipboard";
+            Size tsz = TextRenderer.MeasureText(g, title, Fonts.Title, Size.Empty, TextFormatFlags.NoPadding);
+            int maxTitleW = Math.Max(0, btnAdd.Left - tx - S(16));
+            TextRenderer.DrawText(g, title, Fonts.Title, new Rectangle(tx, 0, maxTitleW, hh), t.Text, Gfx.Line);
+            if (maxTitleW > tsz.Width + S(12))
+            {
+                int dot = S(7);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var db = new SolidBrush(settings.Paused ? t.Danger : t.Success))
+                    g.FillEllipse(db, tx + tsz.Width + S(7), (hh - dot) / 2, dot, dot);
+                g.SmoothingMode = SmoothingMode.None;
+            }
         }
 
         // ---------- history ----------
@@ -552,8 +589,10 @@ namespace SmartClipboard
             if (search == null) return;
             string[] terms = search.Box.Text.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             int f = filters.Selected;
-            var view = items.Where(it => MatchesFilter(it, f) && terms.All(q => it.SearchText.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
-            if (settings.PinnedOnTop) view = view.Where(x => x.Pinned).Concat(view.Where(x => !x.Pinned)).ToList();
+            IEnumerable<ClipItem> q = items.Where(it => MatchesFilter(it, f) && terms.All(term => it.SearchText.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0));
+            if (settings.SortBy == SortMode.MostUsed) q = q.OrderByDescending(x => x.Uses);
+            if (settings.PinnedOnTop) q = q.Where(x => x.Pinned).Concat(q.Where(x => !x.Pinned));
+            var view = q.ToList();
 
             bool filtered = terms.Length > 0 || f != 0;
             list.EmptyTitle = !filtered ? (settings.Paused ? "Capture is paused" : "Your clipboard is empty") : "Nothing matches";
@@ -567,10 +606,11 @@ namespace SmartClipboard
             switch (f)
             {
                 case 1: return it.Kind == ClipKind.Text && it.TextKind != TextKind.Link && it.TextKind != TextKind.Email;
-                case 2: return it.Kind == ClipKind.Image || (it.Kind == ClipKind.Files && (it.Group == FileGroup.Image || it.Group == FileGroup.Video));
-                case 3: return it.Kind == ClipKind.Files;
-                case 4: return it.Kind == ClipKind.Text && (it.TextKind == TextKind.Link || it.TextKind == TextKind.Email);
-                case 5: return it.Pinned;
+                case 2: return it.Kind == ClipKind.Text && (it.TextKind == TextKind.Code || it.TextKind == TextKind.Json);
+                case 3: return it.Kind == ClipKind.Image || (it.Kind == ClipKind.Files && (it.Group == FileGroup.Image || it.Group == FileGroup.Video));
+                case 4: return it.Kind == ClipKind.Files;
+                case 5: return it.Kind == ClipKind.Text && (it.TextKind == TextKind.Link || it.TextKind == TextKind.Email);
+                case 6: return it.Pinned;
                 default: return true;
             }
         }
@@ -578,8 +618,10 @@ namespace SmartClipboard
         void UpdateBottom()
         {
             bottom.SelectedCount = list.Selection.Count;
+            bottom.SelectionAllFiles = list.Selection.Count > 0 && list.Selection.All(x => x.HasPaths);
             bottom.TotalCount = items.Count;
             bottom.Limit = settings.MaxItems;
+            bottom.SortBy = settings.SortBy;
             bottom.Invalidate();
         }
 
@@ -842,10 +884,47 @@ namespace SmartClipboard
             catch { return false; }
         }
 
-        void CopyOnly(List<ClipItem> targets)
+        void CopyOnly(List<ClipItem> targets, bool forceFiles = false)
         {
-            var steps = ClipData.BuildPasteSteps(Order(targets), false, settings);
-            if (steps.Count > 0) SetClipboard(steps[0]);
+            if (targets == null || targets.Count == 0) return;
+            var ordered = Order(targets);
+            List<DataObject> steps;
+            if (forceFiles && ordered.All(x => x.Kind == ClipKind.Files))
+            {
+                var paths = ordered.SelectMany(x => x.Files).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                var d = ClipData.FileData(paths);
+                steps = d != null ? new List<DataObject> { d } : new List<DataObject>();
+            }
+            else
+            {
+                steps = ClipData.BuildPasteSteps(ordered, false, settings);
+            }
+            if (steps.Count > 0 && SetClipboard(steps[0]))
+                ShowToast(ordered.Count == 1 ? "Copied to clipboard" : "Copied " + ordered.Count + " items");
+        }
+
+        void CopyItemOrPath(List<ClipItem> targets)
+        {
+            if (targets == null || targets.Count == 0) return;
+            if (targets.All(x => x.HasPaths)) CopyPaths(targets, null);
+            else CopyOnly(targets);
+        }
+
+        void CopyPaths(List<ClipItem> targets, PathFormat? overrideFormat)
+        {
+            if (targets == null || targets.Count == 0) return;
+            var paths = Order(targets).SelectMany(x => x.GetPaths()).Where(p => !string.IsNullOrEmpty(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (paths.Count == 0) return;
+            string formatted = ClipData.FormatPaths(paths, overrideFormat ?? settings.PathFormat, "\r\n");
+            if (SetClipboard(ClipData.TextData(formatted, null)))
+                ShowToast(paths.Count == 1 ? "Copied path" : "Copied " + paths.Count + " paths");
+        }
+
+        void CopyTextValue(string text, string toast)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            if (SetClipboard(ClipData.TextData(text, null))) ShowToast(toast);
         }
 
         List<ClipItem> KeyboardTargets()
@@ -862,6 +941,7 @@ namespace SmartClipboard
             foreach (var it in targets) it.Pinned = pin;
             RefreshView();
             ScheduleSave();
+            ShowToast(pin ? "Pinned" : "Unpinned");
         }
 
         void DeleteItems(List<ClipItem> targets)
@@ -879,6 +959,7 @@ namespace SmartClipboard
         void ClearHistory()
         {
             DeleteItems(items.Where(x => !x.Pinned).ToList());
+            ShowToast("Cleared unpinned history");
         }
 
         void ConfirmClearHistory()
@@ -893,19 +974,110 @@ namespace SmartClipboard
             it.TextChangedReset();
             list.ClearSelection();
             AddItem(it);
+            ShowToast("Merged " + targets.Count + " items");
+        }
+
+        void CreateSnippet()
+        {
+            preview.HidePreview();
+            using (var f = new EditForm("", appIcon, "New snippet", true))
+            {
+                if (f.ShowDialog(this) == DialogResult.OK && f.Box.Text.Trim().Length > 0)
+                {
+                    var it = new ClipItem
+                    {
+                        Kind = ClipKind.Text,
+                        Text = f.Box.Text,
+                        Label = f.LabelBox.Text.Trim(),
+                        Pinned = f.PinBox != null && f.PinBox.Checked,
+                        Source = "Smart Clipboard"
+                    };
+                    it.TextChangedReset();
+                    AddItem(it);
+                    ShowToast("Snippet added");
+                }
+            }
         }
 
         void EditItem(ClipItem it)
         {
-            using (var f = new EditForm(it.Text, appIcon))
+            using (var f = new EditForm(it.Text, appIcon, "Edit clipboard item", false, it.Label))
             {
                 if (f.ShowDialog(this) == DialogResult.OK && f.Box.Text.Trim().Length > 0)
                 {
                     it.Text = f.Box.Text;
+                    it.Label = f.LabelBox.Text.Trim();
                     it.TextChangedReset();
                     RefreshView();
                     ScheduleSave();
+                    ShowToast("Item updated");
                 }
+            }
+        }
+
+        void LabelItem(ClipItem it)
+        {
+            using (var f = new LabelForm(it.Label, appIcon))
+            {
+                if (f.ShowDialog(this) == DialogResult.OK)
+                {
+                    it.Label = f.Box.Text.Trim();
+                    it.Invalidate();
+                    RefreshView();
+                    ScheduleSave();
+                    ShowToast(string.IsNullOrEmpty(it.Label) ? "Label removed" : "Label saved");
+                }
+            }
+        }
+
+        void SaveTextAs(ClipItem it)
+        {
+            string ext = it.TextKind == TextKind.Json ? "json" : "txt";
+            using (var dlg = new SaveFileDialog
+            {
+                Filter = "Text file|*.txt|JSON file|*.json|Markdown|*.md|All files|*.*",
+                FilterIndex = it.TextKind == TextKind.Json ? 2 : 1,
+                FileName = "Clipboard " + it.Time.ToString("yyyy-MM-dd HHmmss") + "." + ext,
+                Title = "Save text as"
+            })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    File.WriteAllText(dlg.FileName, it.Text ?? "");
+                    ShowToast("Saved file");
+                }
+                catch (Exception ex) { MessageBox.Show(this, "Couldn't save file: " + ex.Message, "Smart Clipboard"); }
+            }
+        }
+
+        void ExportHistory()
+        {
+            using (var dlg = new SaveFileDialog
+            {
+                Filter = "Text file|*.txt|Markdown|*.md",
+                FileName = "SmartClipboard-export-" + DateTime.Now.ToString("yyyy-MM-dd") + ".txt",
+                Title = "Export clipboard text history"
+            })
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    var lines = new List<string>();
+                    foreach (var it in items)
+                    {
+                        string head = string.Format("[{0:yyyy-MM-dd HH:mm:ss}] ({1}{2})",
+                            it.Time, it.KindLabel, string.IsNullOrEmpty(it.Label) ? "" : " - " + it.Label);
+                        lines.Add(head);
+                        if (it.Kind == ClipKind.Text) lines.Add(it.Text ?? "");
+                        else if (it.Kind == ClipKind.Files) lines.Add(string.Join(Environment.NewLine, it.Files));
+                        else lines.Add(string.Format("<Image {0}x{1}>", it.ImageW, it.ImageH));
+                        lines.Add(new string('-', 40));
+                    }
+                    File.WriteAllLines(dlg.FileName, lines.ToArray());
+                    ShowToast("Exported history");
+                }
+                catch (Exception ex) { MessageBox.Show(this, "Couldn't export history: " + ex.Message, "Smart Clipboard"); }
             }
         }
 
@@ -930,6 +1102,7 @@ namespace SmartClipboard
                             flat.Save(dlg.FileName, dlg.FilterIndex == 2 ? ImageFormat.Jpeg : ImageFormat.Bmp);
                         }
                     }
+                    ShowToast("Image saved");
                 }
                 catch (Exception ex) { MessageBox.Show(this, "Couldn't save the image: " + ex.Message, "Smart Clipboard"); }
             }
@@ -951,11 +1124,30 @@ namespace SmartClipboard
             hoverTimer.Stop();
             List<ClipItem> targets = list.Selection.Count > 1 && list.Selection.Contains(it) ? Order(list.Selection) : new List<ClipItem> { it };
             bool multi = targets.Count > 1;
+            bool allPaths = targets.All(x => x.HasPaths);
 
             var m = new ContextMenuStrip { Font = Fonts.Ui, ShowImageMargin = false };
             AddMenu(m.Items, multi ? "Paste " + targets.Count + " items" : "Paste", "Enter", () => PasteItems(targets, false)).Font = Fonts.UiSemi;
-            if (targets.Any(x => x.Kind != ClipKind.Image)) AddMenu(m.Items, "Paste as plain text", "Shift+Enter", () => PasteItems(targets, true));
-            AddMenu(m.Items, "Copy to clipboard", null, () => CopyOnly(targets));
+            if (allPaths)
+            {
+                int totalPaths = targets.Sum(x => x.GetPaths().Count());
+                AddMenu(m.Items, totalPaths > 1 ? "Paste paths as text" : "Paste path as text", "Shift+Enter", () => PasteItems(targets, true));
+                AddMenu(m.Items, totalPaths > 1 ? "Copy paths" : "Copy path", "Ctrl+Shift+C", () => CopyPaths(targets, null));
+                var pathSub = AddMenu(m.Items, "Copy path as", null, null);
+                AddMenu(pathSub.DropDownItems, @"Standard (C:\...)", null, () => CopyPaths(targets, PathFormat.Standard));
+                AddMenu(pathSub.DropDownItems, "Quoted (\"C:\\...\")", null, () => CopyPaths(targets, PathFormat.Quoted));
+                AddMenu(pathSub.DropDownItems, "Forward slashes (C:/...)", null, () => CopyPaths(targets, PathFormat.ForwardSlashes));
+                var allP = targets.SelectMany(x => x.GetPaths()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                AddMenu(pathSub.DropDownItems, "File name(s) only", null, () => CopyTextValue(string.Join("\r\n", allP.Select(p => Path.GetFileName(p.TrimEnd('\\'))).ToArray()), "Copied file name"));
+                AddMenu(pathSub.DropDownItems, "Folder path(s)", null, () => CopyTextValue(string.Join("\r\n", allP.Select(p => Path.GetDirectoryName(p.TrimEnd('\\')) ?? p).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()), "Copied folder path"));
+                if (targets.All(x => x.Kind == ClipKind.Files))
+                    AddMenu(m.Items, multi ? "Copy files to clipboard" : "Copy file to clipboard", null, () => CopyOnly(targets, true));
+            }
+            else
+            {
+                if (targets.Any(x => x.Kind != ClipKind.Image)) AddMenu(m.Items, "Paste as plain text", "Shift+Enter", () => PasteItems(targets, true));
+                AddMenu(m.Items, "Copy to clipboard", "Ctrl+C", () => CopyOnly(targets));
+            }
             m.Items.Add(new ToolStripSeparator());
 
             if (!multi) AddSmartActions(m.Items, it);
@@ -965,6 +1157,7 @@ namespace SmartClipboard
                 m.Items.Add(new ToolStripSeparator());
             }
 
+            if (!multi) AddMenu(m.Items, string.IsNullOrEmpty(it.Label) ? "Add label…" : "Rename label…", "F2", () => LabelItem(it));
             AddMenu(m.Items, targets.All(x => x.Pinned) ? "Unpin" : "Pin", "Ctrl+P", () => TogglePin(targets));
             AddMenu(m.Items, multi ? "Delete " + targets.Count + " items" : "Delete", "Del", () => DeleteItems(targets));
             m.Closed += (s, e) => BeginInvoke((MethodInvoker)(() => m.Dispose()));
@@ -1007,7 +1200,8 @@ namespace SmartClipboard
                     string n = name;
                     AddMenu(tr.DropDownItems, n, null, () => PasteText(TextTools.Apply(n, it.Text)));
                 }
-                AddMenu(c, "Edit…", null, () => EditItem(it));
+                AddMenu(c, "Edit…", "Ctrl+E", () => EditItem(it));
+                AddMenu(c, "Save text as…", null, () => SaveTextAs(it));
                 if (it.TextKind != TextKind.Link && t.Length < 300)
                     AddMenu(c, "Search the web", null, () => Open("https://www.google.com/search?q=" + Uri.EscapeDataString(t)));
             }
@@ -1015,14 +1209,14 @@ namespace SmartClipboard
             {
                 AddMenu(c, "Open image", null, () => { string f = ClipData.ExportImageToTemp(it); if (f != null) Open(f); });
                 AddMenu(c, "Save image as…", null, () => SaveImageAs(it));
-                AddMenu(c, "Copy as file", null, () => { string f = ClipData.ExportImageToTemp(it); if (f != null) SetClipboard(ClipData.FileData(new[] { f })); });
+                AddMenu(c, "Copy as file", null, () => { string f = ClipData.ExportImageToTemp(it); if (f != null && SetClipboard(ClipData.FileData(new[] { f }))) ShowToast("Copied image as file"); });
+                AddMenu(c, "Copy temp file path", null, () => { string f = ClipData.ExportImageToTemp(it); if (f != null) CopyTextValue(ClipData.FormatPath(f, settings.PathFormat), "Copied image path"); });
             }
             else if (it.Kind == ClipKind.Files && it.Files.Length > 0)
             {
                 string first = it.Files[0];
                 if (it.Files.Length == 1) AddMenu(c, "Open", null, () => Open(first));
                 AddMenu(c, "Show in folder", null, () => ShowInFolder(first));
-                AddMenu(c, "Paste paths as text", null, () => PasteItems(new List<ClipItem> { it }, true));
             }
             if (c.Count > before) c.Add(new ToolStripSeparator());
         }
@@ -1086,6 +1280,36 @@ namespace SmartClipboard
                     break;
                 case Keys.A:
                     if (ctrl && searchEmpty) { list.SelectAll(); return true; }
+                    break;
+                case Keys.C:
+                    if (ctrl && shift)
+                    {
+                        var tg = KeyboardTargets();
+                        if (tg.Count > 0)
+                        {
+                            if (tg.All(x => x.HasPaths)) CopyPaths(tg, null);
+                            else CopyTextValue(string.Join(settings.SeparatorText, tg.Where(x => x.Kind == ClipKind.Text).Select(x => x.Text).ToArray()), "Copied plain text");
+                            return true;
+                        }
+                    }
+                    else if (ctrl && (!search.Box.Focused || search.Box.SelectionLength == 0))
+                    {
+                        var tg = KeyboardTargets();
+                        if (tg.Count > 0) { CopyOnly(tg); return true; }
+                    }
+                    break;
+                case Keys.E:
+                    if (ctrl && list.CursorItem != null && list.CursorItem.Kind == ClipKind.Text)
+                    {
+                        EditItem(list.CursorItem);
+                        return true;
+                    }
+                    break;
+                case Keys.N:
+                    if (ctrl) { CreateSnippet(); return true; }
+                    break;
+                case Keys.F2:
+                    if (list.CursorItem != null) { LabelItem(list.CursorItem); return true; }
                     break;
                 case Keys.P:
                     if (ctrl) { var tg = KeyboardTargets(); if (tg.Count > 0) TogglePin(tg); return true; }
